@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-// MARK: - Register DTOs (already used)
+// MARK: - Register DTOs
 struct FarmerRegisterRequest: Codable {
     let email: String
     let password: String
@@ -21,11 +21,8 @@ struct FarmerRegisterResponse: Codable {
     let accessToken: String
 }
 
-// MARK: - Login DTOs (NEW)
-struct LoginRequest: Codable {
-    let email: String
-    let password: String
-}
+// MARK: - Login DTOs
+struct LoginRequest: Codable { let email: String; let password: String }
 struct LoginResponse: Codable {
     struct User: Codable {
         let id: String
@@ -37,6 +34,9 @@ struct LoginResponse: Codable {
     let accessToken: String
 }
 
+// MARK: - Refresh DTO
+private struct AccessTokenEnvelope: Codable { let accessToken: String }
+
 enum AuthAPIError: LocalizedError {
     case invalidResponse
     case server(status: Int, message: String?)
@@ -45,10 +45,8 @@ enum AuthAPIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidResponse: return "Невалиден отговор от сървъра."
-        case let .server(status, message):
-            return "Сървърна грешка (\(status)). " + (message ?? "")
-        case .underlying(let err):
-            return err.localizedDescription
+        case let .server(s, m): return "Сървърна грешка (\(s)). " + (m ?? "")
+        case .underlying(let err): return err.localizedDescription
         }
     }
 }
@@ -57,13 +55,14 @@ final class AuthAPI {
     static let shared = AuthAPI()
 
     // Change if you have a global prefix (e.g. /api)
-    private let baseURL = URL(string: "https://api-production-e7f8.up.railway.app")!
+    let baseURL = URL(string: "https://api-production-e7f8.up.railway.app")!
 
-    // URLSession with timeouts
-    private lazy var session: URLSession = {
+    // Single shared session so cookies (refresh token) persist
+    let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 30
+        cfg.httpCookieStorage = .shared
         return URLSession(configuration: cfg)
     }()
 
@@ -71,51 +70,28 @@ final class AuthAPI {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AuthAPI", category: "AuthAPI")
     #endif
 
-    // MARK: - Farmer Register (existing)
+    // MARK: - Farmer Register
     func registerFarmer(_ body: FarmerRegisterRequest) async throws -> FarmerRegisterResponse {
-        let url = baseURL.appendingPathComponent("auth/register") // or "api/auth/register"
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        let enc = JSONEncoder()
-        if #available(iOS 15, *) { enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes] }
-        else { enc.outputFormatting = [.sortedKeys] }
-        req.httpBody = try enc.encode(body)
-
-        #if DEBUG
-        logRequest(req, masking: ["password"])
-        #endif
-
-        let (data, resp) = try await session.data(for: req)
-        guard let http = resp as? HTTPURLResponse else { throw AuthAPIError.invalidResponse }
-
-        #if DEBUG
-        logResponse(http, data: data)
-        #endif
-
-        guard http.isSuccess else {
-            let msg = Self.extractServerMessage(from: data)
-            throw AuthAPIError.server(status: http.statusCode, message: msg)
-        }
-
+        let (data, _) = try await postJSON(path: "auth/register", body: body, maskKeys: ["password"])
         return try JSONDecoder().decode(FarmerRegisterResponse.self, from: data)
     }
 
-    // MARK: - Login (NEW)
+    // MARK: - Login
     func login(_ body: LoginRequest) async throws -> LoginResponse {
-        let url = baseURL.appendingPathComponent("auth/login") // or "api/auth/login"
-        var req = URLRequest(url: url)
+        let (data, _) = try await postJSON(path: "auth/login", body: body, maskKeys: ["password"])
+        return try JSONDecoder().decode(LoginResponse.self, from: data)
+    }
+
+    // MARK: - Refresh (cookie-based)
+    /// Calls `/auth/refresh` which should read the refresh token from cookie and return a fresh accessToken.
+    func refreshAccessToken() async throws -> String {
+        var req = URLRequest(url: baseURL.appendingPathComponent("auth/refresh")) // or "api/auth/refresh"
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-        let enc = JSONEncoder()
-        if #available(iOS 15, *) { enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes] }
-        else { enc.outputFormatting = [.sortedKeys] }
-        req.httpBody = try enc.encode(body)
+        req.httpBody = Data("{}".utf8)
 
         #if DEBUG
-        logRequest(req, masking: ["password"])
+        logRequest(req, masking: [])
         #endif
 
         let (data, resp) = try await session.data(for: req)
@@ -125,16 +101,50 @@ final class AuthAPI {
         logResponse(http, data: data)
         #endif
 
-        // ✅ accept 2xx (200–299), so 201 Created is OK too
-        guard http.isSuccess else {
+        guard (200...299).contains(http.statusCode) else {
             let msg = Self.extractServerMessage(from: data)
             throw AuthAPIError.server(status: http.statusCode, message: msg)
         }
 
-        return try JSONDecoder().decode(LoginResponse.self, from: data)
+        if let tokenOnly = try? JSONDecoder().decode(AccessTokenEnvelope.self, from: data) {
+            return tokenOnly.accessToken
+        }
+        if let loginLike = try? JSONDecoder().decode(LoginResponse.self, from: data) {
+            return loginLike.accessToken
+        }
+        throw AuthAPIError.invalidResponse
     }
 
-    // MARK: - Helpers
+    // MARK: - Core POST helper
+    private func postJSON<T: Encodable>(path: String, body: T, maskKeys: [String]) async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: baseURL.appendingPathComponent(path))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let enc = JSONEncoder()
+        if #available(iOS 15, *) { enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes] }
+        else { enc.outputFormatting = [.sortedKeys] }
+        req.httpBody = try enc.encode(body)
+
+        #if DEBUG
+        logRequest(req, masking: maskKeys)
+        #endif
+
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw AuthAPIError.invalidResponse }
+
+        #if DEBUG
+        logResponse(http, data: data)
+        #endif
+
+        guard (200...299).contains(http.statusCode) else {
+            let msg = Self.extractServerMessage(from: data)
+            throw AuthAPIError.server(status: http.statusCode, message: msg)
+        }
+        return (data, http)
+    }
+
+    // MARK: - Error body parsing
     private static func extractServerMessage(from data: Data) -> String? {
         guard
             let obj = try? JSONSerialization.jsonObject(with: data, options: []),
@@ -148,29 +158,34 @@ final class AuthAPI {
         return String(data: data, encoding: .utf8)
     }
 
+    // MARK: - DEBUG logging
     #if DEBUG
-    private func logRequest(_ req: URLRequest, masking: [String] = []) {
+    private func logRequest(_ req: URLRequest, masking: [String]) {
         let method = req.httpMethod ?? "GET"
         let urlStr = req.url?.absoluteString ?? "<nil>"
         let headers = (req.allHTTPHeaderFields ?? [:])
-            .map { k, v in k.lowercased() == "authorization" ? "\(k): ***" : "\(k): \(v)" }
+            .map { "\($0.key): \($0.value)" }
             .sorted()
             .joined(separator: ", ")
-        var bodyPreview = "<no body>"
+
+        var bodyStr = "<no body>"
         if let body = req.httpBody {
             if var obj = try? JSONSerialization.jsonObject(with: body, options: []) as? [String: Any] {
-                for key in masking { if obj[key] != nil { obj[key] = "****" } }
+                for k in masking { if obj[k] != nil { obj[k] = "****" } }
                 if let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]),
-                   let s = String(data: pretty, encoding: .utf8) { bodyPreview = s }
+                   let s = String(data: pretty, encoding: .utf8) {
+                    bodyStr = s
+                }
             } else {
-                bodyPreview = String(data: body, encoding: .utf8) ?? "<\(body.count) bytes>"
+                bodyStr = String(data: body, encoding: .utf8) ?? "<\(body.count) bytes>"
             }
         }
+
         logger.debug("""
         ➡️ \(method, privacy: .public) \(urlStr, privacy: .public)
         Headers: [\(headers, privacy: .public)]
         Body:
-        \(bodyPreview, privacy: .public)
+        \(bodyStr, privacy: .public)
         """)
     }
 
@@ -179,11 +194,13 @@ final class AuthAPI {
             .map { "\($0.key): \($0.value)" }
             .sorted()
             .joined(separator: ", ")
+
         let bodyStr =
             (try? JSONSerialization.jsonObject(with: data, options: []))
             .flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.prettyPrinted]) }
             .flatMap { String(data: $0, encoding: .utf8) }
         ?? (String(data: data, encoding: .utf8) ?? "<\(data.count) bytes>")
+
         logger.debug("""
         ⬅️ Status: \(http.statusCode, privacy: .public)
         Response Headers: [\(headers, privacy: .public)]
@@ -192,9 +209,4 @@ final class AuthAPI {
         """)
     }
     #endif
-}
-
-// MARK: - Small convenience
-private extension HTTPURLResponse {
-    var isSuccess: Bool { (200...299).contains(statusCode) }
 }

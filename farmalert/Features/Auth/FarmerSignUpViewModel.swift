@@ -88,11 +88,14 @@ final class FarmerSignUpViewModel: ObservableObject {
         defer { isSubmitting = false }
 
         do {
+            // inside do { let resp = try await AuthAPI.shared.registerFarmer(body) … }
             let resp = try await AuthAPI.shared.registerFarmer(body)
+            AuthStore.shared.setAccessToken(resp.accessToken, email: resp.user.email) // ⬅️ save token
             self.accessToken = resp.accessToken
             self.registeredEmail = resp.user.email
             Haptics.success()
             return true
+
         } catch let e as AuthAPIError {
             // Friendlier messages for common statuses if server didn’t provide one
             switch e {

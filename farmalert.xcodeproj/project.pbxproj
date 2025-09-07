@@ -256,6 +256,8 @@
 				DEVELOPMENT_TEAM = GH2XLB4586;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Нуждаем се от достъп до вашата локация, за да покажем текущото ви местоположение на картата.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Нуждаем се от достъп до вашата локация, за да покажем текущото ви местоположение на картата.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -284,6 +286,8 @@
 				DEVELOPMENT_TEAM = GH2XLB4586;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Нуждаем се от достъп до вашата локация, за да покажем текущото ви местоположение на картата.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Нуждаем се от достъп до вашата локация, за да покажем текущото ви местоположение на картата.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

@@ -2,53 +2,95 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var path: [Route] = []
+    @State private var isAuthenticated: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Route: Hashable {
         case registerFarm
         case farmerSignUp
         case login
+        case live
+    }
+
+    init() {
+        // Read token from Keychain to decide initial root
+        let hasToken = KeychainHelper.getString(service: "farmalert.auth", account: "accessToken") != nil
+        _isAuthenticated = State(initialValue: hasToken)
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            LandingView(
-                onLoginTap: {
-                    // Primary CTA on landing → Farmer Sign Up
-                    path.append(.farmerSignUp)
-                },
-                onRegisterTap: {
-                    // Multi-step farm registration
-                    path.append(.registerFarm)
+            if isAuthenticated {
+                // 🔒 Protected root
+                LiveView(
+                    onUnauthenticated: {
+                        isAuthenticated = false
+                        path.removeAll()
+                    },
+                    onLogout: {
+                        isAuthenticated = false
+                        path.removeAll()
+                    }
+                )
+                .navigationBarBackButtonHidden(true)
+            } else {
+                // 🌐 Public root
+                LandingView(
+                    onLoginTap: { path.append(.farmerSignUp) },
+                    onRegisterTap: { path.append(.registerFarm) }
+                )
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .registerFarm:
+                        RegisterFarmFlowView()
+
+                    case .farmerSignUp:
+                        FarmerSignUpView(
+                            onSubmit: {
+                                // token saved in VM → go to protected
+                                isAuthenticated = true
+                                path = [.live]
+                            },
+                            onSignInTap: {
+                                path.append(.login)
+                            }
+                        )
+
+                    case .login:
+                        LoginView(
+                            onSubmit: {
+                                // token saved in VM → go to protected
+                                isAuthenticated = true
+                                path = [.live]
+                            },
+                            onBackToSignUp: {
+                                path.append(.farmerSignUp)
+                            }
+                        )
+
+                    case .live:
+                        LiveView(
+                            onUnauthenticated: {
+                                isAuthenticated = false
+                                path.removeAll()
+                            },
+                            onLogout: {
+                                isAuthenticated = false
+                                path.removeAll()
+                            }
+                        )
+                        .navigationBarBackButtonHidden(true)
+                    }
                 }
-            )
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .registerFarm:
-                    RegisterFarmFlowView()
-
-                case .farmerSignUp:
-                    FarmerSignUpView(
-                        onSubmit: {
-                            // After successful sign-up, go to login (or home if you prefer)
-                            path.append(.login)
-                        },
-                        onSignInTap: {
-                            // “Вход” under the submit → push Login
-                            path.append(.login)
-                        }
-                    )
-
-                case .login:
-                    LoginView(
-                        onSubmit: {
-                            // After successful login, go home (or to dashboard)
-                            path.removeAll()
-                        },
-                        onBackToSignUp: {
-                            // In login, “Регистрирайте се” → go back to sign-up
-                            path.append(.farmerSignUp)
-                        }
-                    )
+            }
+        }
+        // Re-check token each time app becomes active (after kill/relaunch)
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                let hasToken = KeychainHelper.getString(service: "farmalert.auth", account: "accessToken") != nil
+                if hasToken != isAuthenticated {
+                    isAuthenticated = hasToken
+                    if hasToken { path = [.live] } else { path.removeAll() }
                 }
             }
         }

@@ -59,9 +59,11 @@ final class LoginViewModel: ObservableObject {
 
         do {
             let resp = try await AuthAPI.shared.login(body)
+            AuthStore.shared.setAccessToken(resp.accessToken, email: resp.user.email) // ⬅️ save token
             self.accessToken = resp.accessToken
             self.userEmail = resp.user.email
             Haptics.success()
+            return true
             return true
         } catch let e as AuthAPIError {
             switch e {
