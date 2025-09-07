@@ -2,27 +2,36 @@ import UIKit
 import CoreHaptics
 
 enum Haptics {
-    // Keep a single generator to avoid repeated engine spin-ups
+    // Reuse generators to avoid engine churn
     private static let impactGenerator: UIImpactFeedbackGenerator = {
         let g = UIImpactFeedbackGenerator(style: .medium)
         g.prepare()
         return g
     }()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
 
     static func tap() {
         #if targetEnvironment(simulator)
-        // Simulator often logs CHHaptic errors; skip to keep console clean
         return
         #else
-        // Optional: check hardware supports advanced haptics (real device only)
-        if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
-            impactGenerator.impactOccurred()
-            impactGenerator.prepare() // quick re-prepare for next tap
-        } else {
-            // Older devices still get a light click via basic Taptic
-            impactGenerator.impactOccurred()
-            impactGenerator.prepare()
-        }
+        impactGenerator.impactOccurred()
+        impactGenerator.prepare()
+        #endif
+    }
+
+    static func success() {
+        #if targetEnvironment(simulator)
+        return
+        #else
+        notificationGenerator.notificationOccurred(.success)
+        #endif
+    }
+
+    static func error() {
+        #if targetEnvironment(simulator)
+        return
+        #else
+        notificationGenerator.notificationOccurred(.error)
         #endif
     }
 }

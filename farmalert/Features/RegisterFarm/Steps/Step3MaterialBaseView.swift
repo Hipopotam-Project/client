@@ -6,6 +6,7 @@ struct Step3MaterialBaseView: View {
     var onRegister: () -> Void
 
     @State private var isDrawing = false
+    @State private var showError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -80,21 +81,40 @@ struct Step3MaterialBaseView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                Button("Регистрирай ферма") {
+                Button {
                     Haptics.tap()
-                    if vm.step3IsValid {
-                        onRegister()
+                    isDrawing = false
+                    Task {
+                        let ok = await vm.submitRegistration()
+                        if ok {
+                            onRegister()
+                        } else {
+                            showError = true
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if vm.isSubmitting {
+                            ProgressView()
+                                .scaleEffect(0.9)
+                        }
+                        Text("Регистрирай ферма")
                     }
                 }
                 .buttonStyle(FilledPrimaryButtonStyle())
-                .disabled(!vm.step3IsValid)
-                .opacity(vm.step3IsValid ? 1 : 0.6)
+                .disabled(!vm.step3IsValid || vm.isSubmitting)
+                .opacity((vm.step3IsValid && !vm.isSubmitting) ? 1 : 0.6)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
             .background(.thinMaterial)
             .overlay(Divider(), alignment: .top)
         }
+        .alert("Грешка", isPresented: $showError, actions: {
+            Button("Добре", role: .cancel) {}
+        }, message: {
+            Text(vm.submitError ?? "Възникна грешка.")
+        })
         .navigationTitle("Регистрация")
         .navigationBarTitleDisplayMode(.inline)
     }

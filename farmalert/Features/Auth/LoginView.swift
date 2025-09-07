@@ -1,11 +1,3 @@
-//
-//  LoginView.swift
-//  farmalert
-//
-//  Created by Nikola Andreev on 7.09.25.
-//
-
-
 import SwiftUI
 
 struct LoginView: View {
@@ -17,6 +9,7 @@ struct LoginView: View {
     enum Field { case email, password }
 
     @State private var showPassword = false
+    @State private var showError    = false
 
     var body: some View {
         ScrollView {
@@ -56,25 +49,35 @@ struct LoginView: View {
                 .focused($focus, equals: .password)
                 .submitLabel(.go)
                 .onSubmit {
-                    vm.assignErrors()
-                    if vm.formIsValid { onSubmit?() }
+                    Task {
+                        let ok = await vm.submitLogin()
+                        if ok { onSubmit?() } else { showError = true }
+                    }
                 }
             }
             .padding(20)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                Button("Вход") {
+                Button {
                     Haptics.tap()
-                    vm.assignErrors()
-                    if vm.formIsValid {
-                        // TODO: perform login (API). On success:
-                        onSubmit?()
+                    Task {
+                        let ok = await vm.submitLogin()
+                        if ok {
+                            onSubmit?()
+                        } else {
+                            showError = true
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if vm.isSubmitting { ProgressView().scaleEffect(0.9) }
+                        Text("Вход")
                     }
                 }
                 .buttonStyle(FilledPrimaryButtonStyle())
-                .disabled(!vm.formIsValid)
-                .opacity(vm.formIsValid ? 1 : 0.6)
+                .disabled(vm.isSubmitting)
+                .opacity(vm.isSubmitting ? 0.6 : 1)
 
                 HStack(spacing: 4) {
                     Text("Нямате акаунт?")
@@ -94,6 +97,17 @@ struct LoginView: View {
             .background(.thinMaterial)
             .overlay(Divider(), alignment: .top)
         }
+        .alert("Грешка", isPresented: $showError, actions: {
+            Button("Опитайте отново") {
+                Task {
+                    let ok = await vm.submitLogin()
+                    if ok { onSubmit?() } else { showError = true }
+                }
+            }
+            Button("Затвори", role: .cancel) { }
+        }, message: {
+            Text(vm.submitError ?? "Възникна грешка.")
+        })
         .navigationTitle("Вход")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { DispatchQueue.main.async { focus = .email } }
@@ -102,8 +116,7 @@ struct LoginView: View {
     }
 }
 
-// MARK: - Reusable fields (scoped to this file)
-
+// MARK: - Reusable fields
 private struct LabeledTextField: View {
     let title: String
     @Binding var text: String
@@ -112,10 +125,7 @@ private struct LabeledTextField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
             TextField(placeholder, text: $text)
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial))
@@ -123,11 +133,8 @@ private struct LabeledTextField: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(error == nil ? Color.secondary.opacity(0.15) : Color.red.opacity(0.6), lineWidth: 1)
                 )
-
             if let err = error, !err.isEmpty {
-                Text(err)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                Text(err).font(.footnote).foregroundStyle(.red)
             }
         }
         .accessibilityElement(children: .combine)
@@ -144,28 +151,17 @@ private struct SecureLabeledField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Group {
-                    if isSecure {
-                        SecureField(placeholder, text: $text)
-                    } else {
-                        TextField(placeholder, text: $text)
-                    }
+                    if isSecure { SecureField(placeholder, text: $text) }
+                    else        { TextField(placeholder, text: $text) }
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-
-                Button {
-                    toggle()
-                } label: {
+                Button(action: toggle) {
                     Image(systemName: isSecure ? "eye.slash.fill" : "eye.fill")
-                        .imageScale(.medium)
-                        .foregroundStyle(.secondary)
-                        .padding(6)
+                        .imageScale(.medium).foregroundStyle(.secondary).padding(6)
                 }
                 .buttonStyle(.plain)
             }
@@ -175,11 +171,8 @@ private struct SecureLabeledField: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(error == nil ? Color.secondary.opacity(0.15) : Color.red.opacity(0.6), lineWidth: 1)
             )
-
             if let err = error, !err.isEmpty {
-                Text(err)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                Text(err).font(.footnote).foregroundStyle(.red)
             }
         }
         .accessibilityElement(children: .combine)

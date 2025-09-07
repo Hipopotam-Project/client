@@ -1,17 +1,8 @@
-//
-//  FarmerSignUpView.swift
-//  farmalert
-//
-//  Created by Nikola Andreev on 7.09.25.
-//
-
-
 import SwiftUI
 
 struct FarmerSignUpView: View {
     @StateObject private var vm = FarmerSignUpViewModel()
 
-    // You can handle navigation outside; these closures are hooks if needed
     var onSubmit: (() -> Void)? = nil
     var onSignInTap: (() -> Void)? = nil
 
@@ -20,6 +11,7 @@ struct FarmerSignUpView: View {
 
     @State private var showPassword = false
     @State private var showConfirm  = false
+    @State private var showError    = false
 
     var body: some View {
         ScrollView {
@@ -97,7 +89,7 @@ struct FarmerSignUpView: View {
                     LabeledTextField(
                         title: "Код за вход към ферма",
                         text: $vm.farmCode,
-                        placeholder: "например 876438",
+                        placeholder: "например 137823",
                         error: vm.farmCodeError
                     )
                     .textInputAutocapitalization(.characters)
@@ -110,19 +102,26 @@ struct FarmerSignUpView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                Button("Регистрирай се") {
+                Button {
                     Haptics.tap()
-                    vm.assignErrors()
-                    if vm.formIsValid {
-                        // TODO: Call your API here. On success:
-                        onSubmit?()
+                    Task {
+                        let ok = await vm.submitRegistration()
+                        if ok {
+                            onSubmit?()
+                        } else {
+                            showError = true
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if vm.isSubmitting { ProgressView().scaleEffect(0.9) }
+                        Text("Регистрирай се")
                     }
                 }
                 .buttonStyle(FilledPrimaryButtonStyle())
-                .disabled(!vm.formIsValid)
-                .opacity(vm.formIsValid ? 1 : 0.6)
+                .disabled(vm.isSubmitting)
+                .opacity(vm.isSubmitting ? 0.6 : 1)
 
-                // “Already have an account? Sign in”
                 HStack(spacing: 4) {
                     Text("Вече имате акаунт?")
                         .foregroundStyle(.secondary)
@@ -141,6 +140,17 @@ struct FarmerSignUpView: View {
             .background(.thinMaterial)
             .overlay(Divider(), alignment: .top)
         }
+        .alert("Грешка", isPresented: $showError, actions: {
+            Button("Опитайте отново") {
+                Task {
+                    let ok = await vm.submitRegistration()
+                    if ok { onSubmit?() } else { showError = true }
+                }
+            }
+            Button("Затвори", role: .cancel) { }
+        }, message: {
+            Text(vm.submitError ?? "Възникна грешка.")
+        })
         .navigationTitle("Регистрация")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { DispatchQueue.main.async { focus = .fullName } }
@@ -154,7 +164,6 @@ struct FarmerSignUpView: View {
 }
 
 // MARK: - Reusable fields
-
 private struct LabeledTextField: View {
     let title: String
     @Binding var text: String
@@ -163,10 +172,7 @@ private struct LabeledTextField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
             TextField(placeholder, text: $text)
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial))
@@ -174,11 +180,8 @@ private struct LabeledTextField: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(error == nil ? Color.secondary.opacity(0.15) : Color.red.opacity(0.6), lineWidth: 1)
                 )
-
             if let err = error, !err.isEmpty {
-                Text(err)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                Text(err).font(.footnote).foregroundStyle(.red)
             }
         }
         .accessibilityElement(children: .combine)
@@ -195,28 +198,17 @@ private struct SecureLabeledField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Group {
-                    if isSecure {
-                        SecureField(placeholder, text: $text)
-                    } else {
-                        TextField(placeholder, text: $text)
-                    }
+                    if isSecure { SecureField(placeholder, text: $text) }
+                    else        { TextField(placeholder, text: $text) }
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-
-                Button {
-                    toggle()
-                } label: {
+                Button(action: toggle) {
                     Image(systemName: isSecure ? "eye.slash.fill" : "eye.fill")
-                        .imageScale(.medium)
-                        .foregroundStyle(.secondary)
-                        .padding(6)
+                        .imageScale(.medium).foregroundStyle(.secondary).padding(6)
                 }
                 .buttonStyle(.plain)
             }
@@ -226,11 +218,8 @@ private struct SecureLabeledField: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(error == nil ? Color.secondary.opacity(0.15) : Color.red.opacity(0.6), lineWidth: 1)
             )
-
             if let err = error, !err.isEmpty {
-                Text(err)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                Text(err).font(.footnote).foregroundStyle(.red)
             }
         }
         .accessibilityElement(children: .combine)
